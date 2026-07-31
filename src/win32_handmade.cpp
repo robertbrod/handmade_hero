@@ -1,5 +1,46 @@
 #include <windows.h>
 
+#define internal static
+#define local_persist static
+#define global_variable static
+
+// TODO: Global for now
+global_variable bool isRunning;
+global_variable BITMAPINFO bitmapInfo;
+global_variable void *bitmapMemory;
+global_variable HBITMAP bitmapHandle;
+global_variable HDC bitmapDeviceContext;
+
+internal void Win32ResizeDIBSection(int width, int height) {
+  // TODO: Bulletproof this
+  // Maybe don't free first, free after, then free first if that fails
+
+  if (bitmapHandle) {
+    DeleteObject(bitmapHandle);
+  }
+
+  if (!bitmapDeviceContext) {
+    // TODO: Should we recreate these under certain special circumstances
+    bitmapDeviceContext = CreateCompatibleDC(0);
+  }
+
+  bitmapInfo.bmiHeader.biSize = sizeof(bitmapInfo.bmiHeader);
+  bitmapInfo.bmiHeader.biWidth = width;
+  bitmapInfo.bmiHeader.biHeight = height;
+  bitmapInfo.bmiHeader.biPlanes = 1;
+  bitmapInfo.bmiHeader.biBitCount = 32;
+  bitmapInfo.bmiHeader.biCompression = BI_RGB;
+
+  bitmapHandle = CreateDIBSection(bitmapDeviceContext, &bitmapInfo,
+                                  DIB_RGB_COLORS, &bitmapMemory, 0, 0);
+}
+
+internal void Win32UpdateWindow(HDC deviceContext, int x, int y, int width,
+                                int height) {
+  StretchDIBits(deviceContext, x, y, width, height, x, y, width, height,
+                bitmapMemory, &bitmapInfo, DIB_RGB_COLORS, SRCCOPY);
+}
+
 LRESULT CALLBACK MainWindowCallback(HWND window, UINT message, WPARAM wParam,
                                     LPARAM lParam) {
 
@@ -7,19 +48,25 @@ LRESULT CALLBACK MainWindowCallback(HWND window, UINT message, WPARAM wParam,
 
   switch (message) {
   case WM_SIZE: {
-    OutputDebugStringA("WM_SIZE\n");
-  } break;
-
-  case WM_DESTROY: {
-    OutputDebugStringA("WM_DESTROY\n");
+    RECT clientRect;
+    GetClientRect(window, &clientRect);
+    int width = clientRect.right - clientRect.left;
+    int height = clientRect.bottom - clientRect.top;
+    Win32ResizeDIBSection(width, height);
   } break;
 
   case WM_CLOSE: {
-    OutputDebugStringA("WM_CLOSE\n");
+    // TODO: Handle this with a message to the user
+    isRunning = false;
   } break;
 
   case WM_ACTIVATEAPP: {
     OutputDebugStringA("WM_ACTIVATEAPP\n");
+  } break;
+
+  case WM_DESTROY: {
+    // TODO: Hand this as an error
+    isRunning = false;
   } break;
 
   case WM_PAINT: {
@@ -29,13 +76,7 @@ LRESULT CALLBACK MainWindowCallback(HWND window, UINT message, WPARAM wParam,
     int y = paint.rcPaint.top;
     int height = paint.rcPaint.bottom - paint.rcPaint.top;
     int width = paint.rcPaint.right - paint.rcPaint.left;
-    static DWORD operation = WHITENESS;
-    PatBlt(deviceContext, x, y, width, height, operation);
-    if (operation == WHITENESS) {
-      operation = BLACKNESS;
-    } else {
-      operation = WHITENESS;
-    }
+    Win32UpdateWindow(deviceContext, x, y, width, height);
     EndPaint(window, &paint);
   } break;
 
@@ -65,8 +106,9 @@ int WINAPI WinMain(HINSTANCE intance, HINSTANCE prevInstance, LPSTR commandLine,
         CW_USEDEFAULT, CW_USEDEFAULT, 0, 0, intance, 0);
 
     if (windowHandle) {
+      isRunning = true;
       MSG message;
-      for (;;) {
+      while (isRunning) {
         BOOL messageResult = GetMessage(&message, 0, 0, 0);
         if (messageResult > 0) {
           TranslateMessage(&message);
